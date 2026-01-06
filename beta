@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Minecraft Beta Sandbox</title>
+<style>
+  body { margin:0; overflow:hidden; background:#87ceeb; }
+  #hud {
+    position:fixed; top:10px; left:10px;
+    background:rgba(0,0,0,0.5); color:#fff;
+    padding:8px 12px; border-radius:6px; font-family:sans-serif;
+  }
+  #crosshair {
+    position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:18px; height:18px; pointer-events:none;
+  }
+  #crosshair:before, #crosshair:after {
+    content:''; position:absolute; background:#fff; opacity:0.9;
+  }
+  #crosshair:before { left:50%; top:0; width:2px; height:100%; transform:translateX(-50%); }
+  #crosshair:after  { top:50%; left:0; width:100%; height:2px; transform:translateY(-50%); }
+</style>
+</head>
+<body>
+<div id="hud">WASD: Move • Mouse: Look • Left click: Place • Right click: Break • Space: Jump</div>
+<div id="crosshair"></div>
+<canvas id="scene"></canvas>
+
+<script src="https://unpkg.com/three@0.155.0/build/three.min.js"></script>
+<script>
+// --- Renderer & scene ---
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({canvas});
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 40, 120);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+
+// Lights
+scene.add(new THREE.DirectionalLight(0xffffff,1)).position.set(20,40,20);
+scene.add(new THREE.AmbientLight(0xffffff,0.6));
+
+// --- World blocks ---
+const world = new Map();
+const blockGeo = new THREE.BoxGeometry(1,1,1);
+const matGrass = new THREE.MeshLambertMaterial({color:0x55aa55});
+function key(x,y,z){ return `${x},${y},${z}`; }
+function addBlock(x,y,z,mat=matGrass){
+  const mesh=new THREE.Mesh(blockGeo,mat);
+  mesh.position.set(x+0.5,y+0.5,z+0.5);
+  scene.add(mesh); world.set(key(x,y,z),mesh);
+}
+function removeBlock(x,y,z){
+  const k=key(x,y,z); const m=world.get(k);
+  if(m){ scene.remove(m); world.delete(k); }
+}
+// Flat world
+for(let x=0;x<32;x++){ for(let z=0;z<32;z++){ addBlock(x,0,z,matGrass); } }
+
+// --- Controls ---
+let yaw=0,pitch=0; let keys={};
+document.body.addEventListener('click',()=>canvas.requestPointerLock());
+document.addEventListener('pointerlockchange',()=>{
+  if(document.pointerLockElement===canvas) document.addEventListener('mousemove',onMouseMove);
+  else document.removeEventListener('mousemove',onMouseMove);
+});
+function onMouseMove(e){
+  const sens=0.0025;
+  yaw-=e.movementX*sens; pitch-=e.movementY*sens;
+  pitch=Math.max(-Math.PI/2+0.01,Math.min(Math.PI/2-0.01,pitch));
+}
+window.addEventListener('keydown',e=>keys[e.code]=true);
+window.addEventListener('keyup',e=>keys[e.code]=false);
+
+// --- Raycasting ---
+const raycaster=new THREE.Raycaster();
+function getCameraPos(){ return camera.position.clone(); }
+function cast(){
+  const dir=new THREE.Vector3(Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch),Math.cos(pitch)*Math.cos(yaw)).normalize();
+  raycaster.set(getCameraPos(),dir);
+  const hits=raycaster.intersectObjects([...world.values()]);
+  return hits[0]||null;
+}
+window.addEventListener('mousedown',e=>{
+  const hit=cast(); if(!hit) return;
+  const pos=hit.object.position.clone().addScalar(-0.5);
+  const gx=Math.round(pos.x),gy=Math.round(pos.y),gz=Math.round(pos.z);
+  if(e.button===2) removeBlock(gx,gy,gz);
+  else if(e.button===0){ const n=hit.face.normal; addBlock(gx+n.x,gy+n.y,gz+n.z); }
+});
+window.addEventListener('contextmenu',e=>e.preventDefault());
+
+// --- Movement ---
+let vel=new THREE.Vector3(); const speed=6,gravity=12,jump=6; let onGround=false;
+function getForward(){ return new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)).normalize(); }
+function getRight(){ return new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)).normalize(); }
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.033,(now-last)/1000); last=now;
+  let move=new THREE.Vector3();
+  if(keys['KeyW']) move.add(getForward());
+  if(keys['KeyS']) move.sub(getForward());
+  if(keys['KeyA']) move.sub(getRight());
+  if(keys['KeyD']) move.add(getRight());
+  move.normalize();
+  if(keys['Space']&&onGround) vel.y=jump;
+  vel.x=move.x*speed; vel.z=move.z*speed; vel.y-=gravity*dt;
+  camera.position.addScaledVector(vel,dt);
+  if(camera.position.y<1){ camera.position.y=1; vel.y=0; onGround=true; } else onGround=false;
+  const dir=new THREE.Vector3(Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch),Math.cos(pitch)*Math.cos(yaw));
+  camera.lookAt(new THREE.Vector3().copy(camera.position).add(dir));
+  renderer.render(scene,camera);
+  requestAnimationFrame(loop);
+}
+camera.position.set(8,2,8);
+requestAnimationFrame(loop);
+window.addEventListener('resize',()=>{
+  renderer.setSize(window.innerWidth,window.innerHeight);
+  camera.aspect=window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+</script>
+</body>
+</html>
